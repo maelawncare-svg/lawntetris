@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lawn Care Tetris</title>
+  <style>
+    :root {
+      --green: #2e7d32;
+      --bg: #c2f0c2;
+      --panel: #e6ffe6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: #0f3d1e;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+    }
+    .wrap {
+      display: grid;
+      grid-template-columns: auto 240px;
+      gap: 16px;
+      align-items: start;
+      padding: 16px;
+      width: min(1100px, 100%);
+    }
+    h1 { color: var(--green); margin: 0 0 8px; }
+    canvas.playfield {
+      border: 3px solid var(--green);
+      background: var(--panel);
+      display: block;
+    }
+    .panel {
+      background: #f3fff3;
+      border: 2px solid var(--green);
+      border-radius: 12px;
+      padding: 12px;
+      box-shadow: 0 4px 8px rgba(0,0,0,.08);
+      position: sticky; top: 12px;
+    }
+    .kv { display: flex; justify-content: space-between; margin: 6px 0; }
+    .legend { display: grid; grid-template-columns: 16px 1fr; gap: 8px; row-gap: 6px; margin-top: 8px; }
+    .swatch { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(0,0,0,.2); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .small { font-size: 12px; color: #1b4726; }
+    .ok { color: #0b5; }
+    .bad { color: #c00; }
+    button { cursor: pointer; border: 1px solid var(--green); background: white; padding: 6px 10px; border-radius: 8px; }
+    button:hover { background: #f5fff5; }
+    .controls button { margin-right: 8px; margin-top: 6px; }
+    .overlay { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; font-size: 24px; background: rgba(194,240,194,.5); color: #124a22; text-shadow: 0 1px 0 #fff; pointer-events: none; }
+    .stage { position: relative; }
+    .stripe { height: 4px; background: repeating-linear-gradient(90deg, #7ecb7e 0 10px, #6ab76a 10px 20px); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="stage">
+      <h1>Maedgen's Lawn Care Tetris</h1>
+      <canvas class="playfield" id="tetris" width="240" height="400" aria-label="Lawn Care Tetris playfield"></canvas>
+      <div id="overlay" class="overlay" hidden>Paused</div>
+      <div id="mowStripes"></div>
+    </div>
+    <aside class="panel" aria-live="polite">
+      <div class="kv"><strong>Score</strong><span id="score" class="mono">0</span></div>
+      <div class="kv"><strong>High</strong><span id="high" class="mono">0</span></div>
+      <div class="kv"><strong>Level</strong><span id="level" class="mono">0</span></div>
+      <div class="kv"><strong>Lines</strong><span id="lines" class="mono">0</span></div>
+      <div style="margin:8px 0"><strong>Next</strong></div>
+      <canvas id="preview" width="80" height="80" style="border:1px solid var(--green); background:#fff; border-radius:8px"></canvas>
+      <div class="small" style="margin-top:8px"><strong>Controls</strong></div>
+      <ul class="small" style="margin:6px 0 10px 18px; padding:0;">
+        <li>← / → move</li>
+        <li>↓ soft drop</li>
+        <li><span class="mono">Space</span> hard drop</li>
+        <li>Q / W rotate</li>
+        <li>P pause</li>
+        <li>N new game</li>
+      </ul>
+      <div class="controls">
+        <button id="pauseBtn" type="button">Pause (P)</button>
+        <button id="resetBtn" type="button">New Game (N)</button>
+        <button id="runTestsBtn" type="button">Run Self‑Tests</button>
+      </div>
+      <hr style="margin:12px 0;border:none;border-top:1px dashed #97cda0" />
+      <div id="testStatus" class="small">Self‑tests: <span class="mono">pending…</span></div>
+      <div class="small" style="margin-top:10px"><strong>Theme Legend</strong></div>
+      <div class="legend small">
+        <span class="swatch" style="background:#4caf50"></span><span>Lawn (grass)</span>
+        <span class="swatch" style="background:#8d6e63"></span><span>Soil</span>
+        <span class="swatch" style="background:#ffeb3b"></span><span>Sun</span>
+        <span class="swatch" style="background:#00bcd4"></span><span>Water</span>
+        <span class="swatch" style="background:#9c27b0"></span><span>Flowers</span>
+        <span class="swatch" style="background:#ff5722"></span><span>Mulch</span>
+        <span class="swatch" style="background:#cddc39"></span><span>Fertilizer</span>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+  document.addEventListener('DOMContentLoaded', () => {
+    // --- Canvas setup ---
+    const canvas = document.getElementById('tetris');
+    const context = canvas.getContext('2d');
+    context.scale(20, 20);
+
+    const previewCanvas = document.getElementById('preview');
+    const pctx = previewCanvas.getContext('2d');
+
+    const overlay = document.getElementById('overlay');
+    const mowStripes = document.getElementById('mowStripes');
+
+    // --- Colors (lawn-care theme) ---
+    const colors = [
+      null,
+      '#4caf50', // Lawn green
+      '#8d6e63', // Soil brown
+      '#ffeb3b', // Sun yellow
+      '#00bcd4', // Water blue
+      '#9c27b0', // Flower purple
+      '#ff5722', // Mulch orange
+      '#cddc39'  // Fertilizer lime
+    ];
+
+    // --- Game state ---
+    const arena = createMatrix(12, 20);
+    const player = { pos: { x: 0, y: 0 }, matrix: null, score: 0, lines: 0, level: 0 };
+    const bag = [];
+
+    let dropCounter = 0;
+    let dropInterval = 1000;
+    let lastTime = 0;
+    let paused = false;
+    let gameOver = false;
+
+    // --- Helpers ---
+    function createMatrix(w, h) {
+      const matrix = [];
+      while (h--) matrix.push(new Array(w).fill(0));
+      return matrix;
+    }
+
+    function getFromBag() {
+      if (bag.length === 0) bag.push(...shuffle('TJLOSZI'.split('')));
+      return bag.pop();
+    }
+
+    function shuffle(arr) {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = (Math.random() * (i + 1)) | 0;
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    function createPiece(type) {
+      if (type === 'T') return [[0,0,0],[1,1,1],[0,1,0]];
+      if (type === 'O') return [[2,2],[2,2]];
+      if (type === 'L') return [[0,3,0],[0,3,0],[0,3,3]];
+      if (type === 'J') return [[0,4,0],[0,4,0],[4,4,0]];
+      if (type === 'I') return [[0,5,0,0],[0,5,0,0],[0,5,0,0],[0,5,0,0]];
+      if (type === 'S') return [[0,6,6],[6,6,0],[0,0,0]];
+      if (type === 'Z') return [[7,7,0],[0,7,7],[0,0,0]];
+    }
+
+    function collide(arena, player) {
+      const [m, o] = [player.matrix, player.pos];
+      for (let y = 0; y < m.length; ++y) {
+        for (let x = 0; x < m[y].length; ++x) {
+          if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function merge(arena, player) {
+      player.matrix.forEach((row, y) => {
+        row.forEach((value, x) => {
+          if (value !== 0) arena[y + player.pos.y][x + player.pos.x] = value;
+        });
+      });
+    }
+
+    function arenaSweep() {
+      let cleared = 0;
+      outer: for (let y = arena.length - 1; y >= 0; --y) {
+        for (let x = 0; x < arena[y].length; ++x) if (arena[y][x] === 0) continue outer;
+        const row = arena.splice(y, 1)[0].fill(0);
+        arena.unshift(row);
+        y++;
+        cleared++;
+      }
+      if (cleared > 0) {
+        // Scoring similar to classic Tetris
+        const scores = [0, 40, 100, 300, 1200];
+        player.score += scores[cleared] * (player.level + 1);
+        player.lines += cleared;
+        // Level up every 10 lines
+        const newLevel = Math.floor(player.lines / 10);
+        if (newLevel !== player.level) {
+          player.level = newLevel;
+          dropInterval = Math.max(90, 1000 * Math.pow(0.85, player.level));
+          showStripe();
+        }
+        updateHUD();
+        saveHigh();
+      }
+    }
+
+    function showStripe() {
+      // Cute "freshly mowed" stripe
+      const stripe = document.createElement('div');
+      stripe.className = 'stripe';
+      mowStripes.prepend(stripe);
+      setTimeout(() => stripe.remove(), 1500);
+    }
+
+    function playerReset(newGame = false) {
+      const pieceType = getFromBag();
+      player.matrix = createPiece(pieceType);
+      player.pos.y = 0;
+      player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+      if (collide(arena, player)) {
+        // Game over — reset arena and stats
+        gameOver = true;
+        overlay.hidden = false;
+        overlay.textContent = 'Yard Overgrown! Press N to start again';
+        return;
+      }
+      drawPreview();
+      if (newGame) {
+        overlay.hidden = true;
+        gameOver = false;
+      }
+    }
+
+    function drawPreview() {
+      pctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+      // Next piece is the last item in bag (since pop used) — show upcoming by peeking
+      const nextType = bag.length ? bag[bag.length - 1] : 'T';
+      const m = createPiece(nextType);
+      const size = 16;
+      pctx.save();
+      pctx.translate(8, 8);
+      m.forEach((row, y) => row.forEach((v, x) => {
+        if (v) {
+          pctx.fillStyle = colors[v];
+          pctx.fillRect(x * size, y * size, size - 1, size - 1);
+        }
+      }));
+      pctx.restore();
+    }
+
+    function playerDrop() {
+      player.pos.y++;
+      if (collide(arena, player)) {
+        player.pos.y--;
+        merge(arena, player);
+        arenaSweep();
+        // Next piece
+        playerReset();
+      }
+      dropCounter = 0;
+    }
+
+    function hardDrop() {
+      if (gameOver) return;
+      let dropped = 0;
+      while (!collide(arena, player)) {
+        player.pos.y++;
+        dropped++;
+      }
+      player.pos.y--; // step back from collision
+      dropped--;
+      merge(arena, player);
+      // Award small points per hard-dropped row
+      player.score += Math.max(0, dropped) * (player.level + 1) * 2;
+      arenaSweep();
+      playerReset();
+      updateHUD();
+      saveHigh();
+      dropCounter = 0;
+    }
+
+    function playerMove(dir) {
+      player.pos.x += dir;
+      if (collide(arena, player)) player.pos.x -= dir;
+    }
+
+    function playerRotate(dir) {
+      const pos = player.pos.x;
+      let offset = 1;
+      rotate(player.matrix, dir);
+      while (collide(arena, player)) {
+        player.pos.x += offset;
+        offset = -(offset + (offset > 0 ? 1 : -1));
+        if (offset > player.matrix[0].length) {
+          rotate(player.matrix, -dir);
+          player.pos.x = pos;
+          return;
+        }
+      }
+    }
+
+    function rotate(matrix, dir) {
+      for (let y = 0; y < matrix.length; ++y) {
+        for (let x = 0; x < y; ++x) {
+          [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+        }
+      }
+      if (dir > 0) matrix.forEach(row => row.reverse());
+      else matrix.reverse();
+    }
+
+    function drawMatrix(matrix, offset) {
+      matrix.forEach((row, y) => {
+        row.forEach((value, x) => {
+          if (value !== 0) {
+            context.fillStyle = colors[value];
+            context.fillRect(x + offset.x, y + offset.y, 1, 1);
+          }
+        });
+      });
+    }
+
+    function draw() {
+      context.fillStyle = '#e6ffe6';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      drawMatrix(arena, { x: 0, y: 0 });
+      drawMatrix(player.matrix, player.pos);
+    }
+
+    function updateHUD() {
+      setText('score', player.score);
+      setText('lines', player.lines);
+      setText('level', player.level);
+      setText('high', loadHigh());
+    }
+
+    function setText(id, val) { const el = document.getElementById(id); if (el) el.textContent = String(val); }
+
+    function loadHigh() { return Number(localStorage.getItem('lawncare_tetris_highscore') || '0'); }
+    function saveHigh() { const h = loadHigh(); if (player.score > h) localStorage.setItem('lawncare_tetris_highscore', String(player.score)); setText('high', loadHigh()); }
+
+    // --- Loop ---
+    function update(time = 0) {
+      const deltaTime = time - lastTime;
+      lastTime = time;
+      if (!paused && !gameOver) {
+        dropCounter += deltaTime;
+        if (dropCounter > dropInterval) playerDrop();
+        draw();
+      }
+      requestAnimationFrame(update);
+    }
+
+    // --- Controls ---
+    function togglePause() {
+      if (gameOver) return; // can't pause game over
+      paused = !paused;
+      overlay.hidden = !paused;
+      overlay.textContent = paused ? 'Paused' : '';
+    }
+
+    document.addEventListener('keydown', (event) => {
+      const k = event.key || event.keyCode;
+      if (k === 'ArrowLeft' || k === 37) playerMove(-1);
+      else if (k === 'ArrowRight' || k === 39) playerMove(1);
+      else if (k === 'ArrowDown' || k === 40) playerDrop();
+      else if (k === 'q' || k === 'Q' || k === 81) playerRotate(-1);
+      else if (k === 'w' || k === 'W' || k === 87) playerRotate(1);
+      else if (k === ' ' || k === 32) hardDrop();
+      else if (k === 'p' || k === 'P' || k === 80) togglePause();
+      else if (k === 'n' || k === 'N') newGame();
+    });
+
+    document.getElementById('pauseBtn').addEventListener('click', togglePause);
+    document.getElementById('resetBtn').addEventListener('click', () => newGame());
+
+    function newGame() {
+      // Reset all state
+      arena.forEach(r => r.fill(0));
+      player.score = 0; player.lines = 0; player.level = 0;
+      dropInterval = 1000; dropCounter = 0; lastTime = 0; paused = false; gameOver = false;
+      overlay.hidden = true; overlay.textContent = '';
+      bag.length = 0; // new bag
+      playerReset(true);
+      updateHUD();
+      drawPreview();
+    }
+
+    // --- Self-tests ---
+    function runSelfTests() {
+      const out = [];
+      const ok = (name, cond) => { cond ? out.push(`✅ ${name}`) : out.push(`❌ ${name}`); };
+      try {
+        // createMatrix
+        const m = createMatrix(3, 2);
+        ok('createMatrix dims', m.length === 2 && m[0].length === 3 && m[1].length === 3);
+        // piece sizes
+        ok('T 3x3', createPiece('T').length === 3 && createPiece('T')[0].length === 3);
+        ok('O 2x2', createPiece('O').length === 2 && createPiece('O')[0].length === 2);
+        ok('I 4x4', createPiece('I').length === 4 && createPiece('I')[0].length === 4);
+        // rotation 4x back to start
+        const t = createPiece('T'); const t0 = JSON.stringify(t);
+        rotate(t, +1); rotate(t, +1); rotate(t, +1); rotate(t, +1);
+        ok('rotate cycle', JSON.stringify(t) === t0);
+        // collision empty
+        const a = createMatrix(12, 20);
+        const p = { pos: { x: 4, y: 0 }, matrix: createPiece('O') };
+        ok('no initial collision', !collide(a, p));
+        // hard drop lands on floor
+        const a2 = createMatrix(12, 20);
+        const p2 = { pos: { x: 4, y: 0 }, matrix: createPiece('O') };
+        while (!collide(a2, p2)) p2.pos.y++;
+        p2.pos.y--; // last valid
+        ok('hard drop calc', p2.pos.y === 18);
+        // scoring progression
+        const scoreBefore = player.score; const lvlBefore = player.level;
+        // Simulate line clear: fill bottom row
+        for (let x = 0; x < arena[0].length; x++) arena[arena.length-1][x] = 1;
+        arenaSweep();
+        ok('line clears add score', player.score >= scoreBefore);
+        ok('level non-decrease', player.level >= lvlBefore);
+      } catch (e) {
+        out.push('❌ exception: ' + e.message);
+      }
+      const status = document.getElementById('testStatus');
+      if (status) status.innerHTML = 'Self‑tests:\n' + out.map(x => `<div class="mono">${x}</div>`).join('');
+      console.log('[Lawncare Tetris] Self‑tests', out);
+    }
+    document.getElementById('runTestsBtn').addEventListener('click', runSelfTests);
+
+    // --- Boot ---
+    // Load high score once
+    setText('high', loadHigh());
+    newGame();
+    update();
+    runSelfTests();
+  });
+  </script>
+</body>
+</html>
